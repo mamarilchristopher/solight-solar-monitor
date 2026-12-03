@@ -103,3 +103,13 @@ describe("Open-Meteo plan", () => {
     expect(openMeteoUrl(14, 121, 10, 0, cfg)).toContain("apikey=k");
   });
 });
+
+describe("day closing retry pace", () => {
+  it("retries a still-open past day at most hourly", async () => {
+    const { recentlyTried } = await import("@/lib/poller");
+    const now = new Date("2026-12-03T02:00:00Z"); // 10 AM Manila, Dec 3
+    expect(recentlyTried({ day: "2026-12-02", fetched_at: "2026-12-02T10:55:00Z" }, now)).toBe(false); // last daytime snapshot
+    expect(recentlyTried({ day: "2026-12-02", fetched_at: "2026-12-03T01:30:00Z" }, now)).toBe(true);
+    expect(recentlyTried({ day: "2026-12-02", fetched_at: "2026-12-03T00:30:00Z" }, now)).toBe(false);
+  });
+});

@@ -137,7 +137,7 @@ async function pollAccount(db: SupabaseClient, adapter: BrandAdapter, acc: Row, 
   const alarms = await adapter.listAlarms(ALARM_WINDOW_HOURS);
   await writeAlarms(db, alarms, plants, now, res);
 
-  await closeFinishedDays(db, adapter, plantList, tariff, today, deadline, res);
+  await closeFinishedDays(db, adapter, plantList, tariff, today, deadline, res, now);
 
   if (res.mode === "day" && Date.now() < deadline) await refreshWeather(db, plantList, weather.fetchedAt, now, deadline, res);
 }
@@ -305,12 +305,15 @@ async function writeAlarms(db: SupabaseClient, alarms: AlarmInfo[], plants: Map<
  * midnight, so the brand's own daily totals (Solis stationMonth: 1 call per plant
  * per month) replace them, then the day is marked final and never fetched again.
  */
-async function closeFinishedDays(db: SupabaseClient, adapter: BrandAdapter, plants: Row[], tariff: Row, today: string, deadline: number, res: PollResult) {
+async function closeFinishedDays(db: SupabaseClient, adapter: BrandAdapter, plants: Row[], tariff: Row, today: string, deadline: number, res: PollResult, now = new Date()) {
   const ids = plants.map((p) => p.id);
   if (!ids.length) return;
   const { data: open } = await db.from("energy_daily").select("*").in("plant_id", ids).lt("day", today).eq("final", false).order("day").limit(500);
   const byPlant = new Map<string, Row[]>();
-  for (const r of (open ?? []) as Row[]) byPlant.set(r.plant_id, [...(byPlant.get(r.plant_id) ?? []), r]);
+  for (const r of (open ?? []) as Row[]) {
+    if (recentlyTried(r, now)) continue;
+    byPlant.set(r.plant_id, [...(byPlant.get(r.plant_id) ?? []), r]);
+  }
 
   for (const p of plants) {
     const rows = byPlant.get(p.id);
@@ -335,7 +338,17 @@ async function closeFinishedDays(db: SupabaseClient, adapter: BrandAdapter, plan
       if (error) throw error;
       res.daysClosed += updates.length;
     }
+    // Days still open get their attempt time recorded, so the next try is an hour away.
+    const pending = rows.filter((r) => !updates.some((u) => u.day === r.day)).map((r) => r.day);
+    if (pending.length) await db.from("energy_daily").update({ fetched_at: now.toISOString() }).eq("plant_id", p.id).in("day", pending);
   }
+}
+
+/** True if a closing attempt for this past day already happened within the last hour. */
+export function recentlyTried(r: Row, now: Date): boolean {
+  const dayEnd = manilaMidnightUtc(addDays(r.day, 1)).getTime();
+  const at = new Date(r.fetched_at).getTime();
+  return at >= dayEnd && now.getTime() - at < 60 * 60 * 1000;
 }
 
 /** Merges the brand's daily totals over our last snapshot (brand values win where present). */
