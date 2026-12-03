@@ -77,3 +77,29 @@ describe("mock adapter", () => {
     expect(() => createAdapter({ accountId: "a", brand: "solis" })).toThrow(/KeyID/);
   });
 });
+
+describe("day closing and weather sharing", () => {
+  it("brand daily totals replace the last snapshot and the day becomes final", async () => {
+    const { closeDayRow, weatherKey } = await import("@/lib/poller");
+    const r = { plant_id: "p", day: "2026-12-02", pv_kwh: 40, load_kwh: 30, import_kwh: 5, export_kwh: 10, charge_kwh: 0, discharge_kwh: 0, poa_kwh_m2: 5, final: false };
+    const row = closeDayRow({ capacity_kwp: 10 }, r,
+      { date: "2026-12-02", pvKwh: 41, loadKwh: 45, importKwh: 9, exportKwh: null, chargeKwh: null, dischargeKwh: 6 }, { import_rate_php: 10, export_rate_php: 5 });
+    expect(row.final).toBe(true);
+    expect(row.load_kwh).toBe(45);
+    expect(row.export_kwh).toBe(10); // kept ours where the brand had none
+    expect(row.pr).toBeCloseTo(0.82);
+    expect(row.savings_php).toBeCloseTo((41 - 10 - 0 + 6) * 10 + 10 * 5);
+    expect(weatherKey({ latitude: 14.60123, longitude: 120.98444 })).toBe(weatherKey({ latitude: 14.6049, longitude: 120.9811 }));
+    expect(weatherKey({ latitude: null, longitude: 1 })).toBeNull();
+  });
+});
+
+describe("Open-Meteo plan", () => {
+  it("uses the commercial endpoint and key when set", async () => {
+    const { openMeteoBase, openMeteoUrl } = await import("@/lib/weather");
+    expect(openMeteoBase({}).base).toBe("https://api.open-meteo.com");
+    const cfg = openMeteoBase({ OPEN_METEO_API_KEY: "k" });
+    expect(cfg.base).toBe("https://customer-api.open-meteo.com");
+    expect(openMeteoUrl(14, 121, 10, 0, cfg)).toContain("apikey=k");
+  });
+});

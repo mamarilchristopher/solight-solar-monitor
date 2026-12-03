@@ -6,6 +6,7 @@ import type {
   DeviceInfo,
   PlantInfo,
   PlantSnapshot,
+  SnapshotOptions,
 } from "../types";
 import { SolisClient } from "./client";
 import { num, pickEnergy, pickPower } from "./units";
@@ -70,15 +71,29 @@ export class SolisAdapter implements BrandAdapter {
     }));
   }
 
-  async getSnapshots(): Promise<PlantSnapshot[]> {
+  async getSnapshots(opts: SnapshotOptions = {}): Promise<PlantSnapshot[]> {
     const rows = await this.stationList();
     const out: PlantSnapshot[] = [];
     for (const r of rows) {
+      const id = String(r.id);
       // The list carries PV power and today's yield. Grid, load and battery
       // usually need stationDetail, fetched only when the list lacks them.
       const needDetail = r.gridPurchasedTodayEnergy === undefined && r.homeLoadTodayEnergy === undefined;
-      const d: Rec = needDetail ? ((await this.client.post<Rec>(P.stationDetail, { id: r.id })) ?? {}) : r;
-      out.push(toSnapshot(String(r.id), { ...r, ...d }));
+      if (!needDetail) {
+        out.push(toSnapshot(id, r));
+        continue;
+      }
+      if (opts.deadline && Date.now() > opts.deadline) {
+        opts.onError?.(id, new Error("skipped: poll time budget used up"));
+        continue;
+      }
+      try {
+        const d = (await this.client.post<Rec>(P.stationDetail, { id: r.id })) ?? {};
+        out.push(toSnapshot(id, { ...r, ...d }));
+      } catch (e) {
+        // Skip this plant rather than write partial totals; the others still go through.
+        opts.onError?.(id, e);
+      }
     }
     return out;
   }

@@ -35,19 +35,13 @@ export default async function Home({ searchParams }: { searchParams: Search }) {
     isAdmin = admin === true;
   }
 
-  // Default selection: the first plant needing attention for staff, else the first plant.
-  const first = data.plants.find((p) => p.status.level !== "good") ?? data.plants[0];
-  const selectedId = plant && data.plants.some((p) => p.id === plant) ? plant : first?.id ?? "";
-
-  // Live mode loads the full day curve only for the selected plant, so fetch again if the default changed.
-  const final = !demo && !plant && selectedId ? await getDashboardData({ selectedId }) : data;
 
   return (
     <>
       <BrandBar mode={data.mode} updatedAt={updatedAt} isStaff={data.viewer.isStaff} isAdmin={isAdmin} viewAs={viewAs} />
-      {final.plants.length ? (
+      {data.plants.length ? (
         <Suspense>
-          <Dashboard data={final} selectedId={selectedId} />
+          <Dashboard data={data} selectedId={data.selectedId} />
         </Suspense>
       ) : (
         <main className="center">

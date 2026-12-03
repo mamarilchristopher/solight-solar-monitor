@@ -14,17 +14,18 @@ import type { DashboardData, DayPoint, PlantView, SeriesPoint } from "./view";
  */
 export async function getDashboardData(opts: { selectedId?: string; demoAs?: string }): Promise<DashboardData> {
   const now = new Date();
-  if (isDemoMode()) return demoData(now, opts.demoAs);
+  if (isDemoMode()) return demoData(now, opts.demoAs, opts.selectedId);
   return liveData(now, opts.selectedId);
 }
 
-function demoData(now: Date, demoAs?: string): DashboardData {
+function demoData(now: Date, demoAs?: string, selectedId?: string): DashboardData {
   const all = demoPlantViews(now, env.importRate, env.exportRate);
   const asClient = demoAs && DEMO_PLANTS.some((p) => p.clientId === demoAs) ? demoAs : undefined;
   const plants = asClient ? all.filter((p) => p.clientId === asClient) : all;
   return {
     mode: "demo",
     viewer: { name: asClient ? plants[0].clientName : "SoLight team", isStaff: !asClient, clientIds: asClient ? [asClient] : [] },
+    selectedId: pickSelected(plants, selectedId),
     generatedAt: now.toISOString(),
     nowHour: manilaHour(now),
     plants,
@@ -53,21 +54,12 @@ async function liveData(now: Date, selectedId?: string): Promise<DashboardData> 
   const tariff = (settings?.value ?? {}) as Row;
   const plants = (plantsRows ?? []) as Row[];
   const ids = plants.map((p) => p.id);
-  const sel = selectedId && ids.includes(selectedId) ? selectedId : undefined;
-
-  const [latest, daily, alarms, weather, lifetime, series, history] = await Promise.all([
+  const [latest, daily, alarms, weather, lifetime] = await Promise.all([
     ids.length ? sb.from("plant_latest").select("*").in("plant_id", ids) : { data: [] },
     ids.length ? sb.from("energy_daily").select("*").in("plant_id", ids).eq("day", today) : { data: [] },
     ids.length ? sb.from("alarms").select("plant_id, severity").in("plant_id", ids).is("cleared_at", null) : { data: [] },
     ids.length ? sb.from("weather_now").select("*").in("plant_id", ids) : { data: [] },
     ids.length ? sb.from("plant_lifetime").select("*").in("plant_id", ids) : { data: [] },
-    sel
-      ? sb.from("readings").select("ts, pv_kw, load_kw, grid_kw, irradiance").eq("plant_id", sel)
-          .gte("ts", manilaMidnightUtc(today).toISOString()).order("ts").limit(400)
-      : { data: [] },
-    sel
-      ? sb.from("energy_daily").select("day, pv_kwh").eq("plant_id", sel).gte("day", addDays(today, -29)).order("day")
-      : { data: [] },
   ]);
 
   const by = <T extends Row>(rows: T[] | null | undefined) => new Map((rows ?? []).map((r) => [r.plant_id as string, r]));
@@ -105,15 +97,6 @@ async function liveData(now: Date, selectedId?: string): Promise<DashboardData> 
       isDaytime: isDay,
     });
 
-    let s: SeriesPoint[] = [];
-    let days: DayPoint[] = [];
-    if (p.id === sel) {
-      s = ((series.data ?? []) as Row[]).map((r) => {
-        const t = (new Date(r.ts).getTime() - manilaMidnightUtc(today).getTime()) / 3_600_000;
-        return { t, pvKw: r.pv_kw, loadKw: r.load_kw, gridKw: r.grid_kw, irradiance: r.irradiance ?? 0, expectedKw: expectedKw(kwp, r.irradiance ?? 0), measured: true };
-      });
-      days = ((history.data ?? []) as Row[]).map((r) => ({ date: r.day, pvKwh: Number(r.pv_kwh ?? 0), yieldPerKwp: Number(r.pv_kwh ?? 0) / kwp, today: r.day === today }));
-    }
     const months = p.install_date ? Math.max(1, Math.round((now.getTime() - new Date(p.install_date).getTime()) / (30.4 * 86_400_000))) : null;
     const cloud = w?.cloud_pct ?? null;
     return {
@@ -137,18 +120,43 @@ async function liveData(now: Date, selectedId?: string): Promise<DashboardData> 
       weather: w
         ? { sky: !isDay ? "Night" : cloud > 60 ? "Overcast" : cloud > 35 ? "Partly cloudy" : "Mostly sunny", tempC: w.temp_c, cloudPct: cloud, irradiance: w.gti_wm2 }
         : null,
-      series: s,
-      days30: days,
+      series: [] as SeriesPoint[],
+      days30: [] as DayPoint[],
       lifetime: life && months ? { months, pvKwh: Number(life.pv_kwh ?? 0), savingsPhp: Number(life.savings_php ?? 0) } : null,
     };
   });
 
+  // Full day curve and 30-day history only for the plant on screen: 2 small queries.
+  const sel = pickSelected(views, selectedId);
+  const target = views.find((v) => v.id === sel);
+  if (target) {
+    const [series, history] = await Promise.all([
+      sb.from("readings").select("ts, pv_kw, load_kw, grid_kw, irradiance").eq("plant_id", target.id)
+        .gte("ts", manilaMidnightUtc(today).toISOString()).order("ts").limit(400),
+      sb.from("energy_daily").select("day, pv_kwh").eq("plant_id", target.id).gte("day", addDays(today, -29)).order("day"),
+    ]);
+    target.series = ((series.data ?? []) as Row[]).map((r) => {
+      const t = (new Date(r.ts).getTime() - manilaMidnightUtc(today).getTime()) / 3_600_000;
+      return { t, pvKw: r.pv_kw, loadKw: r.load_kw, gridKw: r.grid_kw, irradiance: r.irradiance ?? 0, expectedKw: expectedKw(target.kwp, r.irradiance ?? 0), measured: true };
+    });
+    target.days30 = ((history.data ?? []) as Row[]).map((r) => ({ date: r.day, pvKwh: Number(r.pv_kwh ?? 0), yieldPerKwp: Number(r.pv_kwh ?? 0) / target.kwp, today: r.day === today }));
+  }
+
   return {
     mode: "live",
+    selectedId: sel,
     viewer: { name: email, isStaff, clientIds },
     generatedAt: now.toISOString(),
     nowHour,
     plants: views,
     alerts: isStaff ? staffAlerts(views) : clientInsights(views),
   };
+}
+
+/** The plant shown in detail: the one asked for, else the most urgent, else the first. */
+export function pickSelected(plants: PlantView[], wanted?: string): string {
+  if (wanted && plants.some((p) => p.id === wanted)) return wanted;
+  const rank = { crit: 0, warn: 1, good: 2 } as const;
+  const sorted = [...plants].sort((a, b) => rank[a.status.level] - rank[b.status.level]);
+  return sorted[0]?.id ?? "";
 }

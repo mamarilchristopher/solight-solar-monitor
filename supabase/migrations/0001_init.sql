@@ -30,6 +30,7 @@ create table brand_accounts (
   secret_env text,
   enabled boolean not null default true,
   last_polled_at timestamptz,
+  poll_started_at timestamptz,  -- poll lock: set while a poll runs, so runs never overlap
   last_error text,
   created_at timestamptz not null default now()
 );
@@ -253,7 +254,13 @@ begin
     pv_kw = excluded.pv_kw, load_kw = excluded.load_kw, grid_kw = excluded.grid_kw,
     battery_kw = excluded.battery_kw, battery_soc = excluded.battery_soc, irradiance = excluded.irradiance;
   delete from readings where ts < now() - interval '90 days' and ts <> date_trunc('hour', ts);
+  -- Weather is only needed for today's curve and PR; daily PR is kept in energy_daily.
+  delete from weather_hourly where ts < now() - interval '14 days';
 end $$;
+
+-- Run the rollup nightly at 1:00 AM Manila (17:00 UTC) with Supabase's pg_cron.
+create extension if not exists pg_cron;
+select cron.schedule('rollup-old-readings', '0 17 * * *', $$select public.rollup_old_readings()$$);
 
 -- Latest snapshot per plant (fleet list reads this instead of all readings).
 create or replace view public.plant_latest with (security_invoker = true) as
@@ -273,3 +280,6 @@ order by plant_id, ts desc;
 create or replace view public.plant_lifetime with (security_invoker = true) as
 select plant_id, count(*) as days, sum(pv_kwh) as pv_kwh, sum(savings_php) as savings_php
 from energy_daily group by plant_id;
+
+-- Housekeeping is for the scheduler only, not callable through the API.
+revoke execute on function public.rollup_old_readings() from public, anon, authenticated;

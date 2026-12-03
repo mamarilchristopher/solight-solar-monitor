@@ -76,11 +76,20 @@ export interface AlarmInfo {
   clearedAt?: string;
 }
 
+export interface SnapshotOptions {
+  deadline?: number;
+  onError?: (brandPlantId: string, error: unknown) => void;
+}
+
 export interface BrandAdapter {
   readonly brand: Brand;
   listPlants(): Promise<PlantInfo[]>;
-  /** Bulk live data for all plants on the account, in as few calls as possible. */
-  getSnapshots(): Promise<PlantSnapshot[]>;
+  /**
+   * Bulk live data for all plants on the account, in as few calls as possible.
+   * A plant that fails, or is not reached before `deadline` (epoch ms), is left out
+   * (reported through `onError`) so the rest of the fleet is still written.
+   */
+  getSnapshots(opts?: SnapshotOptions): Promise<PlantSnapshot[]>;
   /** Daily totals for one plant over a date range (inclusive, YYYY-MM-DD). */
   getDailyHistory(brandPlantId: string, from: string, to: string): Promise<DailyEnergy[]>;
   listDevices(brandPlantId: string): Promise<DeviceInfo[]>;

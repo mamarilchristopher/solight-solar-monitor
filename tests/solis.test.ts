@@ -115,3 +115,28 @@ describe("SolisClient", () => {
     expect(pages).toEqual([1, 2, 3]);
   });
 });
+
+describe("Solis snapshots resilience", () => {
+  it("skips a plant whose detail fails and keeps the rest", async () => {
+    const { SolisAdapter } = await import("@/lib/adapters/solis/adapter");
+    const client = {
+      pageAll: async () => [{ id: "a" }, { id: "b" }],
+      post: async (_p: string, body: { id: string }) => {
+        if (body.id === "a") throw new Error("502");
+        return { power: 5, powerStr: "kW", dayEnergy: 10, dayEnergyStr: "kWh" };
+      },
+    } as unknown as SolisClient;
+    const errors: string[] = [];
+    const snaps = await new SolisAdapter({ accountId: "x", brand: "solis" }, client).getSnapshots({ onError: (id) => void errors.push(id) });
+    expect(snaps.map((s) => s.brandPlantId)).toEqual(["b"]);
+    expect(errors).toEqual(["a"]);
+  });
+
+  it("times out a hung request", async () => {
+    const c = new SolisClient({
+      apiUrl: "https://e.test", keyId: "k", keySecret: "s", minIntervalMs: 0, maxRetries: 0, timeoutMs: 20, sleep: async () => {},
+      fetchImpl: ((_u: string, init: RequestInit) => new Promise((_r, rej) => init.signal?.addEventListener("abort", () => rej(new Error("aborted"))))) as unknown as typeof fetch,
+    });
+    await expect(c.post("/x")).rejects.toThrow(/Network error/);
+  });
+});

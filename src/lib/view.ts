@@ -66,6 +66,8 @@ export interface PlantView {
 export interface DashboardData {
   mode: "demo" | "live";
   viewer: { name: string; isStaff: boolean; clientIds: string[] };
+  /** Plant shown in detail (the only one with series and days30 filled in live mode). */
+  selectedId: string;
   generatedAt: string;
   nowHour: number;
   plants: PlantView[];

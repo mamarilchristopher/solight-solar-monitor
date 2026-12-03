@@ -6,7 +6,9 @@ Stack: Next.js 16 on Vercel (Singapore, `sin1`), Supabase Postgres + Auth (Singa
 
 ## How it works
 
-- **Poller** (`/api/cron/poll`, Vercel Cron every 5 minutes) is the only thing that calls brand APIs. One queue per account at no more than 1 request a second, with retry and backoff. Between 7 PM and 5 AM it polls alarms only, every 15 minutes.
+- **Poller** (`/api/cron/poll`, Vercel Cron every 5 minutes) is the only thing that calls brand APIs. One queue per account at no more than 1 request a second, 15 s timeouts, retry and backoff. Between 7 PM and 5 AM it takes snapshots and alarms every 15 minutes (load and battery keep moving after sunset). After midnight each finished day is closed from the brand's own daily totals and marked final. A lock per account and a 4-minute budget keep runs from overlapping.
+- **Weather**: Open-Meteo, cached 1 hour, one call per location. The free API is for non-commercial use; for SoLight's commercial use buy a plan and set `OPEN_METEO_API_KEY`. The UI credits Open-Meteo (CC BY 4.0).
+- **Housekeeping**: Supabase pg_cron runs `rollup_old_readings()` nightly at 1 AM Manila (5-minute readings older than 90 days become hourly; weather older than 14 days is deleted).
 - Pages read only from Supabase. Row-level security limits each client to their own plants.
 - **Brand adapters** (`src/lib/adapters`) turn each brand's API into one data model. Solis and a mock adapter exist now. Adding Huawei, Growatt, Sungrow or Deye is a new adapter file plus one line in `adapters/index.ts`.
 - **Demo mode**: without Supabase settings, the app runs on simulated plants with no sign-in. Use `?as=c-solight` to preview a client's view.

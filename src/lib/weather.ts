@@ -12,7 +12,18 @@ export interface WeatherHour {
   code: number | null;
 }
 
-export function openMeteoUrl(lat: number, lon: number, tilt = 10, azimuth = 0): string {
+/**
+ * The free api.open-meteo.com is for non-commercial use. For commercial use set
+ * OPEN_METEO_API_KEY (and OPEN_METEO_BASE_URL if needed); the key is sent as `apikey`
+ * to customer-api.open-meteo.com. Weather data: Open-Meteo.com, CC BY 4.0.
+ */
+export function openMeteoBase(env: Record<string, string | undefined> = process.env): { base: string; apiKey?: string } {
+  const apiKey = env.OPEN_METEO_API_KEY || undefined;
+  const base = (env.OPEN_METEO_BASE_URL || (apiKey ? "https://customer-api.open-meteo.com" : "https://api.open-meteo.com")).replace(/\/+$/, "");
+  return { base, apiKey };
+}
+
+export function openMeteoUrl(lat: number, lon: number, tilt = 10, azimuth = 0, cfg = openMeteoBase()): string {
   const q = new URLSearchParams({
     latitude: lat.toFixed(4),
     longitude: lon.toFixed(4),
@@ -23,7 +34,8 @@ export function openMeteoUrl(lat: number, lon: number, tilt = 10, azimuth = 0): 
     past_days: "1",
     forecast_days: "2",
   });
-  return `https://api.open-meteo.com/v1/forecast?${q}`;
+  if (cfg.apiKey) q.set("apikey", cfg.apiKey);
+  return `${cfg.base}/v1/forecast?${q}`;
 }
 
 type Hourly = { time: string[]; [k: string]: (number | null)[] | string[] };
@@ -47,7 +59,7 @@ export function parseOpenMeteo(json: { hourly?: Hourly }): WeatherHour[] {
 }
 
 export async function fetchWeather(lat: number, lon: number, tilt?: number, azimuth?: number, fetchImpl: typeof fetch = fetch): Promise<WeatherHour[]> {
-  const res = await fetchImpl(openMeteoUrl(lat, lon, tilt, azimuth), { cache: "no-store" });
+  const res = await fetchImpl(openMeteoUrl(lat, lon, tilt, azimuth), { cache: "no-store", signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
   return parseOpenMeteo(await res.json());
 }

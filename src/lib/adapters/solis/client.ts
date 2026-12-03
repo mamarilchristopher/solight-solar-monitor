@@ -30,6 +30,8 @@ export interface SolisClientOptions {
   keySecret: string;
   minIntervalMs?: number;
   maxRetries?: number;
+  /** Per-request timeout; a hung connection must not hold the poll. */
+  timeoutMs?: number;
   fetchImpl?: FetchLike;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
@@ -43,6 +45,7 @@ export class SolisClient {
   private readonly keySecret: string;
   private readonly minIntervalMs: number;
   private readonly maxRetries: number;
+  private readonly timeoutMs: number;
   private readonly fetchImpl: FetchLike;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => Date;
@@ -56,6 +59,7 @@ export class SolisClient {
     this.keySecret = opts.keySecret;
     this.minIntervalMs = opts.minIntervalMs ?? 1000;
     this.maxRetries = opts.maxRetries ?? 3;
+    this.timeoutMs = opts.timeoutMs ?? 15_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.sleep = opts.sleep ?? defaultSleep;
     this.now = opts.now ?? (() => new Date());
@@ -80,7 +84,7 @@ export class SolisClient {
       const { body, headers } = signSolisRequest(this.keyId, this.keySecret, path, payload, this.now());
       let res: Response;
       try {
-        res = await this.fetchImpl(this.apiUrl + path, { method: "POST", headers, body, cache: "no-store" });
+        res = await this.fetchImpl(this.apiUrl + path, { method: "POST", headers, body, cache: "no-store", signal: AbortSignal.timeout(this.timeoutMs) });
       } catch (err) {
         if (attempt++ < this.maxRetries) {
           await this.sleep(1000 * 2 ** attempt);

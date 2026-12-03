@@ -20,10 +20,25 @@ export function Dashboard({ data, selectedId }: { data: DashboardData; selectedI
   const plants = data.plants;
   const sel = plants.find((p) => p.id === selectedId) ?? plants[0];
 
-  // Refresh from the server every minute; the poller updates the database every 5.
+  // The poller writes every 5 minutes, so refresh on that cadence, never while the tab
+  // is hidden (saves mobile data), and once when it becomes visible again if data is old.
   useEffect(() => {
-    const id = setInterval(() => startTransition(() => router.refresh()), 60_000);
-    return () => clearInterval(id);
+    let last = Date.now();
+    const refresh = () => {
+      last = Date.now();
+      startTransition(() => router.refresh());
+    };
+    const id = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 5 * 60_000);
+    const onVisible = () => {
+      if (!document.hidden && Date.now() - last > 60_000) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [router]);
 
   const pick = (id: string) => {
@@ -203,7 +218,9 @@ export function Dashboard({ data, selectedId }: { data: DashboardData; selectedI
           {data.mode === "demo"
             ? "Demo mode: sample plants and simulated readings. Connect Supabase and the SolisCloud key to show live data."
             : "Energy, grid and alarms from SolisCloud every 5 minutes; weather and irradiance from Open-Meteo."}{" "}
-          Savings use ₱{fmt(sel.importRate, 2)}/kWh and ₱{fmt(sel.exportRate, 2)}/kWh export credit. CO₂ at {CO2_KG_PER_KWH} kg/kWh.
+          Savings use ₱{fmt(sel.importRate, 2)}/kWh and ₱{fmt(sel.exportRate, 2)}/kWh export credit. CO₂ at {CO2_KG_PER_KWH} kg/kWh.{" "}
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>{" "}
+          (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).
         </span>
         <strong>Life is SoLight with Solar.</strong>
       </div>
